@@ -7,7 +7,7 @@ now, scores each project for how ready it is for AI coding agents, and gives
 Claude, Cursor and any MCP client a private, per-user line into your library.
 
 - **Live discovery** — full GitHub search with language, topic, age and star filters; nothing is limited to a curated list.
-- **Ask AI** — describe what you need in plain English; Gemini searches GitHub several ways, confirms its own suggestions exist, and checks every result against your request.
+- **Ask AI** — describe what you need in plain English. Replex searches GitHub and estimates fit from repository details. It may ask for clarification before searching.
 - **Rising & breakout** — new repositories ranked by stars this day/week/month, plus projects under 90 days old already past 1,000 stars.
 - **Agent readiness** — a transparent 0–100 score (licence, docs, install instructions, types, maintenance).
 - **Stack compatibility** — evidence-based fit against your stack (e.g. Next.js + TypeScript + Tailwind).

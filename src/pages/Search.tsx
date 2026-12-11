@@ -116,7 +116,7 @@ export function SearchPage() {
     qs.set('page', String(p));
     // eslint-disable-next-line react-hooks/rules-of-hooks
     const r = useQuery<DiscoverySearchResult>(
-      hasQuery && p <= pages ? `search:${qs}` : null,
+      mode === 'github' && hasQuery && p <= pages ? `search:${qs}` : null,
       () => {
         invalidate('searches');
         return api(`/api/v1/discover/search?${qs}`);
@@ -155,7 +155,7 @@ export function SearchPage() {
       <>
         <PageHeader
           title="Search"
-          description="Describe what you need in plain English. The AI searches GitHub several ways, then checks each result against your request."
+          description="Describe what you need in plain English. Replex searches GitHub and rates how closely the results fit."
           actions={modeSwitch}
         />
         <AiSearch />

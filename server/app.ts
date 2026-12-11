@@ -1,8 +1,9 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type { TrendingWindow } from '../src/types/index.ts';
 import { evaluateCompatibility } from '../src/engines/compatibility.ts';
-import { AI_DAILY_LIMIT, aiConfigured, aiSearchesToday, cachedReview, reviewRepository, smartSearch, useAiAllowance } from './ai.ts';
+import { AI_DAILY_LIMIT, aiClarification, aiConfigured, aiSearchesToday, cachedReview, reviewRepository, smartSearch, useAiAllowance } from './ai.ts';
 import { API_KEY_SCOPES, authenticate } from './auth.ts';
+import { needsAiSearchClarification } from './ai-search-policy.ts';
 import { canEncrypt, encryptSecret, mintApiKey } from './crypto.ts';
 import { env, supabaseConfigured } from './env.ts';
 import {
@@ -221,10 +222,17 @@ app.post(
     const prompt = text(req.body?.prompt, 400);
     if (prompt.length < 3) throw new HttpError(400, 'Describe what you are looking for in a few words');
     const userId = req.caller!.userId;
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (needsAiSearchClarification(prompt)) {
+      const used = await aiSearchesToday(userId);
+      res.json({ ...aiClarification(prompt), remaining: Math.max(0, AI_DAILY_LIMIT - used) });
+      return;
+    }
     const remaining = await useAiAllowance(userId);
     const result = await smartSearch(prompt, await githubTokenFor(userId));
-    recordSearch(userId, prompt, { mode: 'ai' }, req.caller!.via === 'session' ? 'web' : 'api', result.results.length);
-    res.setHeader('Cache-Control', 'private, no-store');
+    if (!result.clarification) {
+      recordSearch(userId, prompt, { mode: 'ai' }, req.caller!.via === 'session' ? 'web' : 'api', result.results.length);
+    }
     res.json({ ...result, remaining });
   }),
 );

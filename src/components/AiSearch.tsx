@@ -2,6 +2,7 @@ import { Check, Github, Loader2, SearchX, Sparkles } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Repository } from '../types/index.ts';
 import { api, post } from '../lib/api.ts';
+import { aiSearchSummary } from '../lib/ai-search-summary.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { invalidate, useQuery } from '../lib/query.ts';
 import { useSearchParams } from '../lib/router.tsx';
@@ -17,7 +18,8 @@ interface AiResult {
   results: { repository: Repository; verdict: RepoInsight['verdict'] | null; score: number; why: string }[];
   verified: boolean;
   considered: number;
-  confirmedSuggestions: number;
+  rated?: number;
+  clarification?: string;
   model: string;
   remaining: number;
   cached?: boolean;
@@ -37,7 +39,12 @@ const EXAMPLES = [
   'React component library for data-dense dashboards with good accessibility',
 ];
 
-const STEPS = ['Understanding your request', 'Searching GitHub', 'Checking each result against what you asked'];
+const CLARIFICATION_EXAMPLES = [
+  ['A puzzle game', 'An open-source Minesweeper-style puzzle game'],
+  ['Defensive security', 'Libraries to validate archives and enforce safe extraction limits'],
+] as const;
+
+const STEPS = ['Understanding your request', 'Searching GitHub', 'Rating how closely the results fit'];
 
 function Progress() {
   const [step, setStep] = useState(0);
@@ -80,7 +87,7 @@ export function AiSearch() {
     async () => {
       const r = await post<AiResult>('/api/v1/ai/search', { prompt: ask });
       invalidate('ai-status');
-      invalidate('searches');
+      if (!r.clarification) invalidate('searches');
       return r;
     },
     60 * 60_000,
@@ -103,7 +110,7 @@ export function AiSearch() {
         <Sparkles className="mx-auto size-6 text-accent" aria-hidden />
         <h2 className="mt-3 text-lg font-semibold">Ask in plain English</h2>
         <p className="mx-auto mt-1 max-w-md text-fg-muted">
-          Describe what you need. Replex’s AI searches GitHub several ways, then reads each result to confirm it actually fits. Free with an account.
+          Describe what you need. Replex searches GitHub several ways, then uses GitHub project details to rate the fit. Free with an account.
         </p>
         <Button
           variant="primary"
@@ -122,7 +129,8 @@ export function AiSearch() {
   }
 
   const remaining = result.data?.remaining ?? status.data?.remaining;
-  const outOfSearches = remaining === 0 && !result.data;
+  const outOfSearches = remaining === 0;
+  const searchResult = result.data?.clarification ? undefined : result.data;
 
   return (
     <>
@@ -187,42 +195,68 @@ export function AiSearch() {
 
       {ask && result.error && <ErrorState message={result.error.message} onRetry={result.refetch} />}
 
-      {result.data && (
+      {result.data?.clarification && (
+        <section aria-labelledby="ai-clarification" className="mb-5 rounded-lg border border-border bg-surface p-4">
+          <h2 id="ai-clarification" className="flex items-center gap-2 text-[13px] font-medium text-fg-subtle">
+            <Sparkles className="size-3.5 text-accent" aria-hidden /> Quick clarification
+          </h2>
+          <p className="mt-1.5 text-fg" role="status">{result.data.clarification}</p>
+          <p className="mt-2 text-[13px] text-fg-muted">Choose an example or add a detail to your request above.</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {CLARIFICATION_EXAMPLES.map(([label, prompt]) => (
+              <Button key={label} type="button" variant="secondary" disabled={outOfSearches} onClick={() => setParams({ ask: prompt })}>
+                {label}
+              </Button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {searchResult && (
         <section aria-labelledby="ai-results">
           <div className="mb-5 rounded-lg border border-border bg-surface p-4">
             <h2 id="ai-results" className="flex items-center gap-2 text-[13px] font-medium text-fg-subtle">
               <Sparkles className="size-3.5 text-accent" aria-hidden /> How the AI read your request
             </h2>
-            <p className="mt-1.5 text-fg">{result.data.interpretation}</p>
+            <p className="mt-1.5 text-fg">{searchResult.interpretation}</p>
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
               <span className="text-[12px] text-fg-subtle">Searched:</span>
-              {result.data.queries.map((q) => (
+              {searchResult.queries.map((q) => (
                 <code key={q} className="max-w-full truncate rounded-xs bg-muted px-1.5 py-0.5 font-mono text-[12px] text-fg-muted">
                   {q}
                 </code>
               ))}
             </div>
             <p className="mt-3 text-[12px] text-fg-subtle" aria-live="polite">
-              Checked {result.data.considered} candidates · {result.data.confirmedSuggestions} AI suggestions confirmed on GitHub
-              {result.data.verified ? ` · ${result.data.results.filter((r) => r.verdict === 'match').length} strong matches` : ''}
-              {result.data.cached ? ' · from cache' : ''}
+              {aiSearchSummary({
+                considered: searchResult.considered,
+                rated: searchResult.rated,
+                strong: searchResult.results.filter((r) => r.verdict === 'match').length,
+                verified: searchResult.verified,
+                cached: searchResult.cached,
+              })}
             </p>
-            {!result.data.verified && (
+            {searchResult.verified && (searchResult.rated ?? searchResult.considered) < searchResult.considered && (
+              <p className="mt-3 text-[13px] text-fg-muted">Only results the AI rated are shown.</p>
+            )}
+            {!searchResult.verified && (
               <p role="status" className="mt-3 rounded-md soft-warning px-3 py-2 text-[13px]">
-                The AI couldn’t double-check these results right now (its free tier is busy), so they’re shown unverified. Try again in a minute for match ratings.
+                AI ratings were unavailable. These are GitHub results, not AI recommendations.
               </p>
             )}
           </div>
 
-          {result.data.results.length === 0 ? (
+          {searchResult.results.length === 0 ? (
             <EmptyState
               icon={<SearchX className="size-5" aria-hidden />}
               title="Nothing fit closely enough"
-              description="The AI checked every candidate and none matched. Try describing it differently, or use regular search."
+              description={(searchResult.rated ?? searchResult.considered) < searchResult.considered
+                ? 'None of the rated repos matched. Try rephrasing, or switch to Search GitHub.'
+                : 'Try describing it differently, or switch to Search GitHub.'}
             />
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {result.data.results.map(({ repository, verdict, score, why }) => (
+              {searchResult.results.map(({ repository, verdict, score, why }) => (
                 <RepoCard key={repository.fullName} repo={repository} insight={verdict ? { verdict, score, why } : undefined} />
               ))}
             </div>
